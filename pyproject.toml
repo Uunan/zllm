@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zllm"
+version = "0.1.0"
+description = "Zero-Loss LLM Engine: Lossless VRAM weight compression with on-the-fly Apple Silicon Metal GPU kernel decompression."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "pyobjc-framework-Metal>=10.0",
+]
+
+[project.scripts]
+zllm = "zllm.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["zllm*"]
+
+[tool.setuptools.package-data]
+zllm = ["kernels/*.metal"]

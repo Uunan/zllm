@@ -1,0 +1,176 @@
+{
+  "mode": "metal_bf16",
+  "tile_size": 128,
+  "replaced_layers": 186,
+  "orig_linear_mb": 2745.434112,
+  "comp_linear_mb": 2745.434112,
+  "bits_per_weight": 16.0,
+  "vram_savings_pct": 0.0,
+  "compression_time_s": 9.283751000184566,
+  "rss_after_mb": 1501.609375,
+  "rss_peak_mb": 1219.984375,
+  "prefill_ms": 7130.816583056003,
+  "prefill_tok_s": 1.5426003280098124,
+  "decode_ms_per_tok": 2988.390942023176,
+  "decode_tok_s": 0.33462823954451826,
+  "exact_token_match": true,
+  "max_logit_diff": 0.15625,
+  "cosine_sim": 0.9998980760574341,
+  "generated_ids": [
+    198,
+    16,
+    13,
+    3437,
+    369,
+    424,
+    30,
+    198,
+    17,
+    13,
+    2500,
+    1503,
+    424,
+    944,
+    30,
+    198,
+    18,
+    13,
+    3437,
+    513,
+    279,
+    1822,
+    7328,
+    30
+  ],
+  "generated_text": "\n1. What is it?\n2. How does it work?\n3. What are the main benefits?",
+  "entropy_samples": [
+    {
+      "num_weights": 4194304,
+      "unique_exponents": 27,
+      "entropy_exp_bits": 2.6485552259746745,
+      "entropy_sm_bits": 7.972158206798962,
+      "theoretical_min_bits": 10.620713432773638,
+      "theoretical_compression_ratio": 1.5064901337632215,
+      "theoretical_vram_savings_pct": 33.620541045164764,
+      "top15_exp_coverage_pct": 99.95689392089844,
+      "top31_exp_coverage_pct": 100.0,
+      "layer": "model.layers.0.linear_attn.out_proj",
+      "shape": [
+        2048,
+        2048
+      ]
+    },
+    {
+      "num_weights": 12582912,
+      "unique_exponents": 28,
+      "entropy_exp_bits": 2.6275480746970206,
+      "entropy_sm_bits": 7.971618600329464,
+      "theoretical_min_bits": 10.599166675026485,
+      "theoretical_compression_ratio": 1.5095526365953689,
+      "theoretical_vram_savings_pct": 33.75520828108447,
+      "top15_exp_coverage_pct": 99.94634787241617,
+      "top31_exp_coverage_pct": 100.0,
+      "layer": "model.layers.0.linear_attn.in_proj_qkv",
+      "shape": [
+        6144,
+        2048
+      ]
+    },
+    {
+      "num_weights": 4194304,
+      "unique_exponents": 26,
+      "entropy_exp_bits": 2.596312155912131,
+      "entropy_sm_bits": 7.972458926405956,
+      "theoretical_min_bits": 10.568771082318086,
+      "theoretical_compression_ratio": 1.5138940824225575,
+      "theoretical_vram_savings_pct": 33.94518073551196,
+      "top15_exp_coverage_pct": 99.9746322631836,
+      "top31_exp_coverage_pct": 100.0,
+      "layer": "model.layers.0.linear_attn.in_proj_z",
+      "shape": [
+        2048,
+        2048
+      ]
+    },
+    {
+      "num_weights": 32768,
+      "unique_exponents": 17,
+      "entropy_exp_bits": 2.6868948675883586,
+      "entropy_sm_bits": 7.967345015901863,
+      "theoretical_min_bits": 10.654239883490222,
+      "theoretical_compression_ratio": 1.5017495546344466,
+      "theoretical_vram_savings_pct": 33.41100072818611,
+      "top15_exp_coverage_pct": 99.98779296875,
+      "top31_exp_coverage_pct": 100.0,
+      "layer": "model.layers.0.linear_attn.in_proj_b",
+      "shape": [
+        16,
+        2048
+      ]
+    },
+    {
+      "num_weights": 32768,
+      "unique_exponents": 18,
+      "entropy_exp_bits": 2.671598248619526,
+      "entropy_sm_bits": 7.964005712186561,
+      "theoretical_min_bits": 10.635603960806087,
+      "theoretical_compression_ratio": 1.504380950904394,
+      "theoretical_vram_savings_pct": 33.527475244961956,
+      "top15_exp_coverage_pct": 99.98779296875,
+      "top31_exp_coverage_pct": 100.0,
+      "layer": "model.layers.0.linear_attn.in_proj_a",
+      "shape": [
+        16,
+        2048
+      ]
+    },
+    {
+      "num_weights": 12582912,
+      "unique_exponents": 27,
+      "entropy_exp_bits": 2.565014538554983,
+      "entropy_sm_bits": 7.972065786742736,
+      "theoretical_min_bits": 10.537080325297719,
+      "theoretical_compression_ratio": 1.518447188979546,
+      "theoretical_vram_savings_pct": 34.143247966889255,
+      "top15_exp_coverage_pct": 99.9817450841268,
+      "top31_exp_coverage_pct": 100.0,
+      "layer": "model.layers.0.mlp.gate_proj",
+      "shape": [
+        6144,
+        2048
+      ]
+    },
+    {
+      "num_weights": 12582912,
+      "unique_exponents": 28,
+      "entropy_exp_bits": 2.5612138026660434,
+      "entropy_sm_bits": 7.972401191849585,
+      "theoretical_min_bits": 10.533614994515627,
+      "theoretical_compression_ratio": 1.5189467251585016,
+      "theoretical_vram_savings_pct": 34.16490628427733,
+      "top15_exp_coverage_pct": 99.98055299123129,
+      "top31_exp_coverage_pct": 100.0,
+      "layer": "model.layers.0.mlp.up_proj",
+      "shape": [
+        6144,
+        2048
+      ]
+    },
+    {
+      "num_weights": 12582912,
+      "unique_exponents": 29,
+      "entropy_exp_bits": 2.5609561564002155,
+      "entropy_sm_bits": 7.972567263777281,
+      "theoretical_min_bits": 10.533523420177495,
+      "theoretical_compression_ratio": 1.5189599302880168,
+      "theoretical_vram_savings_pct": 34.16547862389066,
+      "top15_exp_coverage_pct": 99.97751712799072,
+      "top31_exp_coverage_pct": 100.0,
+      "layer": "model.layers.0.mlp.down_proj",
+      "shape": [
+        2048,
+        6144
+      ]
+    }
+  ]
+}
