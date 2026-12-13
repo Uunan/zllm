@@ -88,4 +88,24 @@ impl SafetensorsLoader {
         assert!(prefix.is_empty() && suffix.is_empty(), "Unaligned BF16 tensor");
         middle
     }
+
+    /// Read any BF16 or F32 tensor (e.g., norms, conv1d weights, A_log, dt_bias) as Vec<f32>.
+    pub fn read_f32_vec(&self, name: &str) -> Vec<f32> {
+        let (f_idx, data_base, meta) = &self.index[name];
+        let [start, end] = meta.data_offsets;
+        let bytes = &self.mmaps[*f_idx][data_base + start..data_base + end];
+        match meta.dtype.as_str() {
+            "F32" => {
+                let (p, m, s) = unsafe { bytes.align_to::<f32>() };
+                assert!(p.is_empty() && s.is_empty());
+                m.to_vec()
+            }
+            "BF16" => {
+                let (p, m, s) = unsafe { bytes.align_to::<u16>() };
+                assert!(p.is_empty() && s.is_empty());
+                m.iter().map(|&b| f32::from_bits((b as u32) << 16)).collect()
+            }
+            other => panic!("Unsupported dtype {other} for tensor {name}"),
+        }
+    }
 }
