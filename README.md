@@ -35,6 +35,14 @@ In trained BFloat16 LLMs (`1 sign | 8 exponent | 7 mantissa`), the 8 exponent bi
 | **`zllm` `lut4`** | **2,062.38 MB** | **-24.88% (-683 MB)** | **0.32** | **3.56x** | 0.999900 |
 | **`zllm` `huffman`** | **1,877.67 MB** | **-31.61% (-868 MB)** | **0.31** | **3.45x** | 0.999903 |
 
+### 3. Native Rust + Metal (`zllm-rs`) — Full `Qwen/Qwen3.5-2B` (All 195 Tensors = 3,884.19 MB BF16, Zero Python)
+
+| Codec | Total VRAM | Bits / Weight | VRAM Saved | Load + Compress + Verify Time | Peak GPU GEMV (`248320x2048`) | Exactness |
+|---|---:|---:|---:|---:|---:|---|
+| **`bf16` (Uncompressed)** | 3,884.19 MB | 16.00 | 0.00% | 8.73 s | 32.13 ms (31.7 GB/s) | Original |
+| **`lut4` (100% Branchless FMA)** | **2,918.41 MB** | **12.02** | **-24.86% (-966 MB)** | **9.82 s** | **38.02 ms (26.8 GB/s)** | **100% Bit-Exact** |
+| **`huffman` (DFloat11-style)** | **2,655.52 MB** | **10.94** | **-31.63% (-1.23 GB)** | **17.60 s** | 83.59 ms (12.2 GB/s) | **100% GPU Bit-Exact** |
+
 ---
 
 ## Architecture

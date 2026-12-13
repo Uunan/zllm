@@ -65,7 +65,9 @@ kernel void gemv_bf16(
 }
 
 // -------------------------------------------------------------------------
-// 2. Lossless LUT4 + Escape GEMV (8-wide vectorized, -25% VRAM, ~93% speed)
+// 2. Lossless LUT4 + Escape GEMV (8-wide vectorized, 100% BRANCHLESS, -25% VRAM)
+//    At escape positions (code == 15), sm is zeroed and lut_s[15] == 0,
+//    so fast_bf16_shifted(0, 0) == +0.0f automatically with ZERO branches!
 // -------------------------------------------------------------------------
 kernel void gemv_lut4(
     device const uint8_t*  sm                  [[buffer(0)]],
@@ -74,10 +76,11 @@ kernel void gemv_lut4(
     device const uint32_t* row_outlier_offsets [[buffer(3)]],
     device const uint16_t* outlier_cols        [[buffer(4)]],
     device const uint8_t*  outlier_exps        [[buffer(5)]],
-    device const float*    x                   [[buffer(6)]],
-    device float*          y                   [[buffer(7)]],
-    constant uint32_t&     M                   [[buffer(8)]],
-    constant uint32_t&     K                   [[buffer(9)]],
+    device const uint8_t*  outlier_sms         [[buffer(6)]],
+    device const float*    x                   [[buffer(7)]],
+    device float*          y                   [[buffer(8)]],
+    constant uint32_t&     M                   [[buffer(9)]],
+    constant uint32_t&     K                   [[buffer(10)]],
     uint tid_in_simd                           [[thread_index_in_simdgroup]],
     uint simd_id                               [[simdgroup_index_in_threadgroup]],
     uint tg_id                                 [[threadgroup_position_in_grid]],
@@ -103,30 +106,21 @@ kernel void gemv_lut4(
         float4 x0  = *(device const float4*)(x + k);
         float4 x1  = *(device const float4*)(x + k + 4);
 
-        uint c0 = (p      ) & 0xFu;
-        uint c1 = (p >>  4) & 0xFu;
-        uint c2 = (p >>  8) & 0xFu;
-        uint c3 = (p >> 12) & 0xFu;
-        uint c4 = (p >> 16) & 0xFu;
-        uint c5 = (p >> 20) & 0xFu;
-        uint c6 = (p >> 24) & 0xFu;
-        uint c7 = (p >> 28) & 0xFu;
-
-        acc += ((c0 != 15u) ? fast_bf16_shifted(lut_s[c0], sm0.x) : 0.0f) * x0.x
-             + ((c1 != 15u) ? fast_bf16_shifted(lut_s[c1], sm0.y) : 0.0f) * x0.y
-             + ((c2 != 15u) ? fast_bf16_shifted(lut_s[c2], sm0.z) : 0.0f) * x0.z
-             + ((c3 != 15u) ? fast_bf16_shifted(lut_s[c3], sm0.w) : 0.0f) * x0.w
-             + ((c4 != 15u) ? fast_bf16_shifted(lut_s[c4], sm1.x) : 0.0f) * x1.x
-             + ((c5 != 15u) ? fast_bf16_shifted(lut_s[c5], sm1.y) : 0.0f) * x1.y
-             + ((c6 != 15u) ? fast_bf16_shifted(lut_s[c6], sm1.z) : 0.0f) * x1.z
-             + ((c7 != 15u) ? fast_bf16_shifted(lut_s[c7], sm1.w) : 0.0f) * x1.w;
+        acc = fma(fast_bf16_shifted(lut_s[(p      ) & 0xFu], sm0.x), x0.x, acc);
+        acc = fma(fast_bf16_shifted(lut_s[(p >>  4) & 0xFu], sm0.y), x0.y, acc);
+        acc = fma(fast_bf16_shifted(lut_s[(p >>  8) & 0xFu], sm0.z), x0.z, acc);
+        acc = fma(fast_bf16_shifted(lut_s[(p >> 12) & 0xFu], sm0.w), x0.w, acc);
+        acc = fma(fast_bf16_shifted(lut_s[(p >> 16) & 0xFu], sm1.x), x1.x, acc);
+        acc = fma(fast_bf16_shifted(lut_s[(p >> 20) & 0xFu], sm1.y), x1.y, acc);
+        acc = fma(fast_bf16_shifted(lut_s[(p >> 24) & 0xFu], sm1.z), x1.z, acc);
+        acc = fma(fast_bf16_shifted(lut_s[(p >> 28) & 0xFu], sm1.w), x1.w, acc);
     }
 
     uint o_start = row_outlier_offsets[row];
     uint o_end   = row_outlier_offsets[row + 1];
     for (uint o = o_start + tid_in_simd; o < o_end; o += 32) {
         uint16_t col = outlier_cols[o];
-        acc += reconstruct_bf16(outlier_exps[o], sm_row[col]) * x[col];
+        acc = fma(reconstruct_bf16(outlier_exps[o], outlier_sms[o]), x[col], acc);
     }
 
     acc = simd_sum(acc);
