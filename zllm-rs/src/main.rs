@@ -84,9 +84,9 @@ enum Commands {
         codec: CodecArg,
         #[arg(long)]
         cache: Option<PathBuf>,
-        #[arg(long, default_value_t = 32)]
-        max_tokens: usize,
         #[arg(long, default_value_t = 512)]
+        max_tokens: usize,
+        #[arg(long, default_value_t = 2048)]
         max_seq: usize,
         #[arg(long)]
         verify: bool,
