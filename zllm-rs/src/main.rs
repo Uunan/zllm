@@ -245,6 +245,28 @@ fn main() {
 
             let t0 = Instant::now();
             let mut writer = ZllmCacheWriter::new(codec_str);
+
+            // Embed tokenizer.json & config.json so the .zllm file is 100% self-contained!
+            let tok_path = Path::new(&model_dir).join("tokenizer.json");
+            if tok_path.exists() {
+                let tok_bytes = std::fs::read(&tok_path).expect("read tokenizer.json");
+                writer.set_tokenizer_bytes(&tok_bytes);
+            }
+            let cfg_path = Path::new(&model_dir).join("config.json");
+            if cfg_path.exists() {
+                let cfg_bytes = std::fs::read(&cfg_path).expect("read config.json");
+                writer.set_config_bytes(&cfg_bytes);
+            }
+
+            // Embed all small non-2D language tensors (norms, conv1d, A_log, dt_bias) as F32
+            let mut small_count = 0usize;
+            for (name, (_, _, meta)) in &loader.index {
+                if name.starts_with("model.language_model.") && meta.shape.len() != 2 {
+                    writer.add_f32_tensor(name, &loader.read_f32_vec(name));
+                    small_count += 1;
+                }
+            }
+
             let mut orig_total = 0usize;
             for (name, m, k) in &tensors {
                 let w = loader.read_bf16_slice(name);
@@ -259,13 +281,14 @@ fn main() {
             let dt = t0.elapsed().as_secs_f64();
             let save_pct = (1.0 - written as f64 / orig_total.max(1) as f64) * 100.0;
             println!(
-                "Packed {} language tensors into '{}' ({codec_str}) in {:.2}s",
+                "Packed {} compressed weights + {} norm/conv tensors + tokenizer into '{}' ({codec_str}) in {:.2}s",
                 tensors.len(),
+                small_count,
                 out_file,
                 dt
             );
             println!(
-                "Disk Size: {:.2} MB (BF16) -> {:.2} MB (.zllm, -{:.2}% smaller, 100% lossless!)",
+                "Self-Contained Disk Size: {:.2} MB (BF16) -> {:.2} MB (.zllm, -{:.2}% smaller, 100% lossless!)",
                 orig_total as f64 / 1e6,
                 written as f64 / 1e6,
                 save_pct
@@ -283,18 +306,23 @@ fn main() {
             dump_logits,
         } => {
             let c: Codec = codec.into();
-            let tok_path = Path::new(&model_dir).join("tokenizer.json");
-            let tokenizer = Tokenizer::from_file(&tok_path).expect("Failed to load tokenizer.json");
-
-            let engine = Qwen35Engine::load(&model_dir, cache.as_deref(), c, max_seq, verify)
+            let (engine, embedded_tok) = Qwen35Engine::load(&model_dir, cache.as_deref(), c, max_seq, verify)
                 .expect("Failed to load Qwen3.5 engine");
+
+            let tokenizer = match embedded_tok {
+                Some(bytes) => Tokenizer::from_bytes(&bytes).expect("Failed to parse embedded tokenizer"),
+                None => {
+                    let tok_path = Path::new(&model_dir).join("tokenizer.json");
+                    Tokenizer::from_file(&tok_path).expect("Failed to load tokenizer.json")
+                }
+            };
 
             let save_pct = (1.0 - engine.total_vram_bytes as f64 / engine.total_orig_bytes as f64) * 100.0;
             let bpw = (engine.total_vram_bytes * 8) as f64 / (engine.total_orig_bytes / 2) as f64;
             println!(
                 "zllm v1.0.0 [ZERO-PYTHON RUST+METAL] | Device: {} | Codec: {:?}",
                 engine.rt.device_name(),
-                c
+                engine.codec
             );
             println!(
                 "Loaded in {:.2}s | Weight VRAM: {:.2} MB -> {:.2} MB ({:.2} b/w, -{:.2}% VRAM)",

@@ -91,7 +91,7 @@ pub struct Qwen35Engine {
 
 fn load_weight(
     rt: &MetalRuntime,
-    loader: &SafetensorsLoader,
+    loader: Option<&SafetensorsLoader>,
     cache: Option<(&ZllmCacheReader, &Buffer)>,
     name: &str,
     codec: Codec,
@@ -121,9 +121,10 @@ fn load_weight(
         }
     }
 
-    let (_, _, meta) = &loader.index[name];
+    let ldr = loader.expect("Missing tensor in .zllm cache and no .safetensors directory provided");
+    let (_, _, meta) = &ldr.index[name];
     let (m, k) = (meta.shape[0], meta.shape[1]);
-    let w = loader.read_bf16_slice(name);
+    let w = ldr.read_bf16_slice(name);
     let orig_bytes = m * k * 2;
 
     match codec {
@@ -172,16 +173,27 @@ fn load_weight(
 
 impl Qwen35Engine {
     pub fn load<P: AsRef<Path>>(
-        model_dir: P,
+        model_path: P,
         cache_path: Option<&Path>,
         codec: Codec,
         max_seq: usize,
         verify: bool,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, Option<Vec<u8>>), String> {
         let t0 = Instant::now();
         let rt = MetalRuntime::new()?;
-        let loader = SafetensorsLoader::open(model_dir.as_ref())?;
-        let cache = match cache_path {
+
+        // Auto-detect if user passed a standalone .zllm file directly!
+        let p = model_path.as_ref();
+        let is_standalone_zllm = p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("zllm");
+        let effective_cache_path = if is_standalone_zllm { Some(p) } else { cache_path };
+
+        let loader = if is_standalone_zllm {
+            None
+        } else {
+            Some(SafetensorsLoader::open(p)?)
+        };
+
+        let cache = match effective_cache_path {
             Some(cp) => {
                 let reader = ZllmCacheReader::open(cp)?;
                 let (ptr, len) = reader.payload_ptr_and_len();
@@ -191,34 +203,56 @@ impl Qwen35Engine {
             None => None,
         };
 
+        // Auto-detect codec from .zllm header if present
+        let effective_codec = if let Some((ref r, _)) = cache {
+            match r.header.codec.as_str() {
+                "lut4" => Codec::Lut4,
+                "huffman" => Codec::Huffman,
+                _ => codec,
+            }
+        } else {
+            codec
+        };
+
+        let embedded_tok_bytes = cache.as_ref().and_then(|(r, _)| {
+            r.header.tokenizer_slice.as_ref().map(|s| r.slice_bytes(s).to_vec())
+        });
+
         let mut total_orig = 0usize;
         let mut total_vram = 0usize;
         let cache_ref = cache.as_ref().map(|(r, b)| (r, b));
         let mut load_w = |name: &str| -> GpuWeight {
-            let gw = load_weight(&rt, &loader, cache_ref, name, codec, verify);
+            let gw = load_weight(&rt, loader.as_ref(), cache_ref, name, effective_codec, verify);
             total_orig += gw.orig_bytes;
             total_vram += gw.vram_bytes;
             gw
         };
+        let load_f32 = |name: &str| -> Buffer {
+            if let Some((c, _)) = cache_ref {
+                if c.header.f32_tensors.contains_key(name) {
+                    return rt.make_buffer(&c.read_f32_vec(name));
+                }
+            }
+            rt.make_buffer(&loader.as_ref().unwrap().read_f32_vec(name))
+        };
 
         let embed_tokens = load_w("model.language_model.embed_tokens.weight");
-        let final_norm = rt.make_buffer(&loader.read_f32_vec("model.language_model.norm.weight"));
+        let final_norm = load_f32("model.language_model.norm.weight");
 
         let mut layers = Vec::with_capacity(NUM_LAYERS);
         for i in 0..NUM_LAYERS {
             let pfx = format!("model.language_model.layers.{i}");
-            let input_norm = rt.make_buffer(&loader.read_f32_vec(&format!("{pfx}.input_layernorm.weight")));
-            let post_norm = rt.make_buffer(&loader.read_f32_vec(&format!("{pfx}.post_attention_layernorm.weight")));
+            let input_norm = load_f32(&format!("{pfx}.input_layernorm.weight"));
+            let post_norm = load_f32(&format!("{pfx}.post_attention_layernorm.weight"));
 
-            // Every 4th layer (3, 7, 11, 15, 19, 23) is full_attention; others are linear_attention
             let mixer = if (i + 1) % 4 == 0 {
                 LayerMixer::FullAttn {
                     q_proj: load_w(&format!("{pfx}.self_attn.q_proj.weight")),
                     k_proj: load_w(&format!("{pfx}.self_attn.k_proj.weight")),
                     v_proj: load_w(&format!("{pfx}.self_attn.v_proj.weight")),
                     o_proj: load_w(&format!("{pfx}.self_attn.o_proj.weight")),
-                    q_norm_w: rt.make_buffer(&loader.read_f32_vec(&format!("{pfx}.self_attn.q_norm.weight"))),
-                    k_norm_w: rt.make_buffer(&loader.read_f32_vec(&format!("{pfx}.self_attn.k_norm.weight"))),
+                    q_norm_w: load_f32(&format!("{pfx}.self_attn.q_norm.weight")),
+                    k_norm_w: load_f32(&format!("{pfx}.self_attn.k_norm.weight")),
                     k_cache: rt.make_empty_buffer(2 * max_seq * 256 * 4),
                     v_cache: rt.make_empty_buffer(2 * max_seq * 256 * 4),
                 }
@@ -229,10 +263,10 @@ impl Qwen35Engine {
                     in_proj_a: load_w(&format!("{pfx}.linear_attn.in_proj_a.weight")),
                     in_proj_b: load_w(&format!("{pfx}.linear_attn.in_proj_b.weight")),
                     out_proj: load_w(&format!("{pfx}.linear_attn.out_proj.weight")),
-                    conv1d_w: rt.make_buffer(&loader.read_f32_vec(&format!("{pfx}.linear_attn.conv1d.weight"))),
-                    a_log: rt.make_buffer(&loader.read_f32_vec(&format!("{pfx}.linear_attn.A_log"))),
-                    dt_bias: rt.make_buffer(&loader.read_f32_vec(&format!("{pfx}.linear_attn.dt_bias"))),
-                    norm_w: rt.make_buffer(&loader.read_f32_vec(&format!("{pfx}.linear_attn.norm.weight"))),
+                    conv1d_w: load_f32(&format!("{pfx}.linear_attn.conv1d.weight")),
+                    a_log: load_f32(&format!("{pfx}.linear_attn.A_log")),
+                    dt_bias: load_f32(&format!("{pfx}.linear_attn.dt_bias")),
+                    norm_w: load_f32(&format!("{pfx}.linear_attn.norm.weight")),
                     conv_state: rt.make_empty_buffer(INTERMEDIATE * 4 * 4),
                     delta_state: rt.make_empty_buffer(16 * 128 * 128 * 4),
                 }
@@ -273,37 +307,40 @@ impl Qwen35Engine {
         let b_logits = rt.make_empty_buffer(VOCAB_SIZE * 4);
         let b_argmax = rt.make_empty_buffer(4);
 
-        Ok(Self {
-            rt,
-            codec,
-            max_seq,
-            total_orig_bytes: total_orig,
-            total_vram_bytes: total_vram,
-            load_time_s,
-            _cache_guard: cache.map(|(r, _)| r),
-            embed_tokens,
-            final_norm,
-            layers,
-            b_h,
-            b_h_norm,
-            b_qkv,
-            b_qkv_conv,
-            b_z,
-            b_a,
-            b_b,
-            b_attn_out,
-            b_q_and_g,
-            b_q,
-            b_gate_a,
-            b_k,
-            b_v,
-            b_proj_out,
-            b_mlp_gate,
-            b_mlp_up,
-            b_mlp_mid,
-            b_logits,
-            b_argmax,
-        })
+        Ok((
+            Self {
+                rt,
+                codec: effective_codec,
+                max_seq,
+                total_orig_bytes: total_orig,
+                total_vram_bytes: total_vram,
+                load_time_s,
+                _cache_guard: cache.map(|(r, _)| r),
+                embed_tokens,
+                final_norm,
+                layers,
+                b_h,
+                b_h_norm,
+                b_qkv,
+                b_qkv_conv,
+                b_z,
+                b_a,
+                b_b,
+                b_attn_out,
+                b_q_and_g,
+                b_q,
+                b_gate_a,
+                b_k,
+                b_v,
+                b_proj_out,
+                b_mlp_gate,
+                b_mlp_up,
+                b_mlp_mid,
+                b_logits,
+                b_argmax,
+            },
+            embedded_tok_bytes,
+        ))
     }
 
     /// Execute ONE full token forward pass across all 24 layers inside a SINGLE Metal Command Buffer!
