@@ -108,7 +108,7 @@ Compressed Weights in Metal VRAM (NEVER expanded in memory!)
   └── Huffman : Warp-Coalesced 32-Lane 8-Bit Canonical Huffman + u16 offsets (11.08 b/w)
        │
        ▼
-zllm/kernels/zllm.metal (On-the-fly register decode + FMA inside 1 Command Buffer/token)
+zllm-rs/kernels/zllm.metal (On-the-fly register decode + FMA inside 1 Command Buffer/token)
   ├── gemv_lut4    : 64B Threadgroup SRAM LUT + 100% branchless FMA -> 77.1 GB/s!
   └── gemv_huffman : 1KB Pre-Shifted FP32 SRAM LUT + 1 refill / 4 syms -> 44.6 GB/s!
 ```

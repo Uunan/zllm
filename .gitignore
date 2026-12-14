@@ -1,11 +1,7 @@
-.venv/
+target/
+zllm-rs/target/
 models/
-__pycache__/
-*.pyc
-*.pyo
-*.pt
 *.safetensors
+*.zllm
+*.bin
 .DS_Store
-*.egg-info/
-dist/
-build/

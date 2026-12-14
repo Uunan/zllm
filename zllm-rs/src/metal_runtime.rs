@@ -9,7 +9,7 @@ use metal::{
 
 use crate::codecs::{HuffmanTensor, LUT4Tensor};
 
-const MSL_SOURCE: &str = include_str!("../../zllm/kernels/zllm.metal");
+const MSL_SOURCE: &str = include_str!("../kernels/zllm.metal");
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Codec {
