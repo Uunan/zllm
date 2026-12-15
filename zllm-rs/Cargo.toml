@@ -1,6 +1,6 @@
 [package]
 name = "zllm"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Zero-Loss LLM Engine: Native Rust + Apple Silicon Metal lossless VRAM compression (-25% to -33% VRAM, up to 1.40x faster than uncompressed BF16) & zero-Python end-to-end inference."
 

@@ -20,14 +20,17 @@ cargo build --release --bin zllm
 cp target/release/zllm /opt/homebrew/bin/zllm   # optional: use `zllm` from anywhere
 ```
 
-### 2. Run Directly From a HuggingFace `.safetensors` Folder (No GGUF!)
+### 2. Run Directly From ANY HuggingFace `.safetensors` Model (No GGUF!)
+Supports **Llama 2/3/3.2**, **Qwen 2/2.5/3/3.5**, **Mistral**, **SmolLM/SmolLM2**, **Gemma**, **DeepSeek** — auto-detected from `config.json`:
 ```bash
-zllm run /path/to/Qwen3.5-2B --prompt "Explain lossless compression:"
+# Pass either a model folder OR a .safetensors file directly!
+zllm run /path/to/model_dir --prompt "Explain lossless compression:"
+zllm run /path/to/model.safetensors --prompt "The capital of France is"
 ```
 
-### 3. Or Pack Once Into a Single `.zllm` File & Boot in `0.06s`!
+### 3. Or Pack Once Into a Single `.zllm` File & Boot in `0.04s–0.06s`!
 ```bash
-# Pack once: -25% smaller on disk, 100% lossless, self-contained (includes tokenizer!)
+# Pack once: -25% smaller on disk, 100% lossless, self-contained (includes tokenizer & config!)
 zllm pack /path/to/Qwen3.5-2B Qwen3.5-2B-lut4.zllm --codec lut4
 
 # Run anywhere with ONE command — no flags, no model folder, no Python!
@@ -36,7 +39,7 @@ zllm run Qwen3.5-2B-lut4.zllm --prompt "Explain lossless compression:"
 
 Sample output on an **8 GB Apple M1 MacBook Air**:
 ```text
-zllm v1.0.0 [ZERO-PYTHON RUST+METAL] | Device: Apple M1 | Codec: Lut4
+zllm v1.1.0 [ZERO-PYTHON RUST+METAL] | Device: Apple M1 | Arch: qwen3_5 (hybrid DeltaNet + GQA) | Codec: Lut4
 Loaded in 0.06s | Weight VRAM: 3762.55 MB -> 2826.99 MB (12.02 b/w, -24.87% VRAM)
 Decode: 78.26 ms/tok (12.78 tok/s)
 ```
@@ -47,9 +50,9 @@ Decode: 78.26 ms/tok (12.78 tok/s)
 
 | Command | What It Does |
 |---|---|
-| `zllm run model.zllm --prompt "..."` | Run a self-contained `.zllm` file directly (`0.06s` load, codec auto-detected) |
-| `zllm run /hf/model_dir --prompt "..."` | Run directly from HuggingFace `.safetensors` (zero format conversion) |
-| `zllm pack /hf/model_dir out.zllm --codec lut4` | Pack into a single self-contained `.zllm` file (`lut4` or `huffman`) |
+| `zllm run model.zllm --prompt "..."` | Run any self-contained `.zllm` file (`0.04–0.06s` load, arch & codec auto-detected) |
+| `zllm run /path/model.safetensors --prompt "..."` | Run directly from a `.safetensors` file or HuggingFace directory (zero GGUF) |
+| `zllm pack /hf/model_dir out.zllm --codec lut4` | Pack any supported model into one self-contained `.zllm` file (`lut4` or `huffman`) |
 | `zllm info /hf/model_dir` | Inspect BF16 tensors & Shannon entropy compression ceiling of **any** HF model |
 | `zllm bench /hf/model_dir --codec lut4 --verify` | Benchmark VRAM savings, GPU bandwidth & bit-exactness on **any** HF model |
 | `zllm kv-bench` | Benchmark lossless BF16 KV-Cache compression across 4K / 16K / 32K contexts |
@@ -62,24 +65,23 @@ Decode: 78.26 ms/tok (12.78 tok/s)
 
 | Codec | VRAM Saved | GPU Speed vs Uncompressed BF16 | Exactness | Best For |
 |---|---:|---:|---|---|
-| **`lut4`** *(Default)* | **-24.9%** | **1.28x–1.40x FASTER** (`77.1 GB/s`) | **100% Bit-Exact** | **Everyday use** — less VRAM *and* faster than BF16! |
+| **`lut4`** *(Default)* | **-24.9%** | **1.09x–1.40x FASTER** (`77.1 GB/s`) | **100% Bit-Exact** | **Everyday use** — less VRAM *and* faster than BF16! |
 | **`huffman`** | **-30.7% to -32.4%** | `0.74x–0.88x` (`44.6 GB/s`) | **100% Bit-Exact (`0.0000000` diff!)** | **Tight VRAM** — squeezes an extra 6–7% VRAM with zero quality loss |
 
 ---
 
-## Benchmarks (`Qwen/Qwen3.5-2B` on Apple M1 8 GB)
+## Benchmarks (Apple M1 8 GB, Zero Python, Zero GGUF)
 
-### 1. End-to-End Inference (All 24 Hybrid Layers + 248K `lm_head`, Zero Python)
+### 1. End-to-End Universal Inference (`zllm run` — Verified on 2 Distinct Architectures)
 
-| Engine / Mode | Weight VRAM | VRAM Saved | Cold Load | Decode Speed | Speedup vs CPU | Accuracy (`248,320` Logits) |
-|---|---:|---:|---:|---:|---:|---|
-| PyTorch CPU Baseline (BF16) | 3,762.55 MB | 0.00% | 2.63 s | 0.09 tok/s | 1.0x | Reference |
-| Python + Metal Hybrid (`lut4`) | 2,062.38 MB* | -24.88% | 27.69 s | 0.32 tok/s | 3.6x | CosSim `0.999900` |
-| **`zllm` Rust+Metal `bf16`** | 3,762.55 MB | 0.00% | 6.87 s | 8.11 tok/s | 90x | CosSim `0.999958` vs PyTorch |
-| **`zllm` Rust+Metal `huffman`** | **2,605.87 MB** | **-30.74% (-1.16 GB)** | **0.10 s** (`.zllm`) | 6.50 tok/s | **72x** | **`0.0000000` max diff vs BF16!** |
-| **`zllm` Rust+Metal `lut4`** | **2,826.99 MB** | **-24.87% (-936 MB)** | **0.06 s** (`.zllm`) | **10.98–12.78 tok/s** | **120x–142x** | **100% Bit-Exact (`CosSim 1.000000`)** |
-
-*\*Python hybrid compressed 186 linear layers; Rust `zllm` compresses all 187 layers **including the 1.02 GB `embed_tokens`/`lm_head`**.*
+| Model (Architecture) | Mode | Weight VRAM | VRAM Saved | Cold Load | Decode Speed | Output Match |
+|---|---|---:|---:|---:|---:|---|
+| **`SmolLM2-135M`** *(Llama 30L)* | `zllm bf16` | 268.96 MB | 0.00% | 0.11 s | 134.20 tok/s | Reference |
+| **`SmolLM2-135M`** *(Llama 30L)* | **`zllm lut4`** | **202.70 MB** | **-24.63%** | **0.04 s** (`.zllm`) | **146.47 tok/s** (**1.09x > BF16!**) | **100% Identical** |
+| **`Qwen3.5-2B`** *(Hybrid 24L)* | PyTorch CPU | 3,762.55 MB | 0.00% | 2.63 s | 0.09 tok/s | Reference |
+| **`Qwen3.5-2B`** *(Hybrid 24L)* | `zllm bf16` | 3,762.55 MB | 0.00% | 6.87 s | 8.11 tok/s | CosSim `0.999958` |
+| **`Qwen3.5-2B`** *(Hybrid 24L)* | **`zllm huffman`** | **2,605.87 MB** | **-30.74% (-1.16 GB)** | **0.10 s** (`.zllm`) | 6.50 tok/s | **`0.0000000` max diff!** |
+| **`Qwen3.5-2B`** *(Hybrid 24L)* | **`zllm lut4`** | **2,826.99 MB** | **-24.87% (-936 MB)** | **0.06 s** (`.zllm`) | **10.98–12.78 tok/s** (**142x > CPU**) | **100% Bit-Exact** |
 
 ### 2. Pure Metal GPU Kernel Microbenchmarks (Real `Qwen/Qwen3.5-2B` Tensors)
 

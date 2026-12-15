@@ -727,3 +727,160 @@ kernel void argmax_f32(
     }
     if (tid == 0u) out_idx[0] = s_idx[0];
 }
+
+// =========================================================================
+// 7. Universal Transformer Kernels (Llama / Qwen2 / Qwen3 / Mistral / SmolLM)
+// =========================================================================
+
+// In-place bias addition: y[i] += bias[i]
+kernel void vec_add_inplace(
+    device float*       y     [[buffer(0)]],
+    device const float* bias  [[buffer(1)]],
+    constant uint32_t&  N     [[buffer(2)]],
+    uint tid                  [[thread_position_in_grid]]
+) {
+    if (tid >= N) return;
+    y[tid] += bias[tid];
+}
+
+// Per-head RMSNorm in-place (for Qwen3 q_norm / k_norm; supports standard w or 1+w via add_one flag)
+// Dispatch: num_heads threadgroups, head_dim threads/TG (head_dim <= 256, multiple of 32)
+kernel void rmsnorm_heads_inplace(
+    device float*       x        [[buffer(0)]], // [num_heads, head_dim]
+    device const float* w        [[buffer(1)]], // [head_dim]
+    constant uint32_t&  head_dim [[buffer(2)]],
+    constant float&     eps      [[buffer(3)]],
+    constant uint32_t&  add_one  [[buffer(4)]], // 0 = w[i], 1 = (1.0 + w[i])
+    uint h                       [[threadgroup_position_in_grid]],
+    uint tid                     [[thread_index_in_threadgroup]],
+    uint tg_size                 [[threads_per_threadgroup]]
+) {
+    threadgroup float s_part[8];
+    device float* row = x + h * head_dim;
+    float val = (tid < head_dim) ? row[tid] : 0.0f;
+    float sq = simd_sum(val * val);
+    if ((tid & 31u) == 0u) s_part[tid >> 5] = sq;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0u) {
+        uint num_simds = (tg_size + 31u) >> 5;
+        float tot = 0.0f;
+        for (uint i = 0u; i < num_simds; ++i) tot += s_part[i];
+        s_part[0] = rsqrt(tot / float(head_dim) + eps);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < head_dim) {
+        float scale = add_one ? (1.0f + w[tid]) : w[tid];
+        row[tid] = val * s_part[0] * scale;
+    }
+}
+
+// Generic HuggingFace non-interleaved RoPE (rotate_half) on Q and K + KV-cache store!
+// Dispatch: (num_q_heads + num_kv_heads) threadgroups, head_dim threads/TG (head_dim <= 256)
+kernel void rope_and_kv_store(
+    device float*       q           [[buffer(0)]], // [num_q_heads, head_dim] (in-place rotated)
+    device const float* k_in        [[buffer(1)]], // [num_kv_heads, head_dim]
+    device const float* v_in        [[buffer(2)]], // [num_kv_heads, head_dim]
+    device float*       k_cache     [[buffer(3)]], // [num_kv_heads, max_seq, head_dim]
+    device float*       v_cache     [[buffer(4)]], // [num_kv_heads, max_seq, head_dim]
+    constant uint32_t&  num_q_heads [[buffer(5)]],
+    constant uint32_t&  head_dim    [[buffer(6)]],
+    constant uint32_t&  rotary_dim  [[buffer(7)]],
+    constant uint32_t&  pos         [[buffer(8)]],
+    constant uint32_t&  max_seq     [[buffer(9)]],
+    constant float&     rope_theta  [[buffer(10)]],
+    uint tg_id                      [[threadgroup_position_in_grid]],
+    uint tid                        [[thread_index_in_threadgroup]]
+) {
+    threadgroup float s_vec[256];
+    if (tid >= head_dim) return;
+
+    bool is_q = (tg_id < num_q_heads);
+    uint h = is_q ? tg_id : (tg_id - num_q_heads);
+
+    if (is_q) {
+        s_vec[tid] = q[h * head_dim + tid];
+    } else {
+        s_vec[tid] = k_in[h * head_dim + tid];
+        v_cache[(h * max_seq + pos) * head_dim + tid] = v_in[h * head_dim + tid];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    float out_v = s_vec[tid];
+    uint half_rot = rotary_dim >> 1;
+    if (tid < rotary_dim) {
+        uint pair_idx = (tid < half_rot) ? tid : (tid - half_rot);
+        float inv_freq = 1.0f / pow(rope_theta, float(pair_idx * 2u) / float(rotary_dim));
+        float angle = float(pos) * inv_freq;
+        float c = cos(angle);
+        float s = sin(angle);
+        if (tid < half_rot) {
+            out_v = s_vec[tid] * c - s_vec[tid + half_rot] * s;
+        } else {
+            out_v = s_vec[tid] * c + s_vec[tid - half_rot] * s;
+        }
+    }
+
+    if (is_q) {
+        q[h * head_dim + tid] = out_v;
+    } else {
+        k_cache[(h * max_seq + pos) * head_dim + tid] = out_v;
+    }
+}
+
+// Generic GQA Online-Softmax (Flash-Decoding) Attention for any head_dim <= 256!
+// Dispatch: num_q_heads threadgroups, head_dim threads/TG (rounded up to multiple of 32)
+kernel void gqa_attn_decode(
+    device const float* q            [[buffer(0)]], // [num_q_heads, head_dim]
+    device const float* k_cache      [[buffer(1)]], // [num_kv_heads, max_seq, head_dim]
+    device const float* v_cache      [[buffer(2)]], // [num_kv_heads, max_seq, head_dim]
+    device float*       out          [[buffer(3)]], // [num_q_heads, head_dim]
+    constant uint32_t&  num_q_heads  [[buffer(4)]],
+    constant uint32_t&  num_kv_heads [[buffer(5)]],
+    constant uint32_t&  head_dim     [[buffer(6)]],
+    constant uint32_t&  seq_len      [[buffer(7)]],
+    constant uint32_t&  max_seq      [[buffer(8)]],
+    uint h                           [[threadgroup_position_in_grid]],
+    uint tid                         [[thread_index_in_threadgroup]],
+    uint tg_size                     [[threads_per_threadgroup]]
+) {
+    uint kv_h = h / (num_q_heads / num_kv_heads);
+    device const float* k_base = k_cache + (kv_h * max_seq) * head_dim;
+    device const float* v_base = v_cache + (kv_h * max_seq) * head_dim;
+
+    threadgroup float s_part[8];
+    threadgroup float s_score;
+    float q_val = (tid < head_dim) ? (q[h * head_dim + tid] * rsqrt(float(head_dim))) : 0.0f;
+
+    float running_max = -1e30f;
+    float running_sum = 0.0f;
+    float acc_v = 0.0f;
+    uint num_simds = (tg_size + 31u) >> 5;
+
+    for (uint t = 0u; t < seq_len; ++t) {
+        float k_val = (tid < head_dim) ? k_base[t * head_dim + tid] : 0.0f;
+        float s = simd_sum(q_val * k_val);
+        if ((tid & 31u) == 0u) s_part[tid >> 5] = s;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0u) {
+            float tot = 0.0f;
+            for (uint i = 0u; i < num_simds; ++i) tot += s_part[i];
+            s_score = tot;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        float sc = s_score;
+        float new_max = max(running_max, sc);
+        float exp_old = exp(running_max - new_max);
+        float exp_cur = exp(sc - new_max);
+        if (tid < head_dim) {
+            acc_v = fma(exp_cur, v_base[t * head_dim + tid], acc_v * exp_old);
+        }
+        running_sum = fma(running_sum, exp_old, exp_cur);
+        running_max = new_max;
+    }
+
+    if (tid < head_dim) {
+        out[h * head_dim + tid] = acc_v / running_sum;
+    }
+}
+

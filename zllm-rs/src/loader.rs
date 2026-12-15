@@ -89,7 +89,7 @@ impl SafetensorsLoader {
         middle
     }
 
-    /// Read any BF16 or F32 tensor (e.g., norms, conv1d weights, A_log, dt_bias) as Vec<f32>.
+    /// Read any BF16, F16, or F32 tensor (e.g., norms, biases, conv1d weights) as Vec<f32>.
     pub fn read_f32_vec(&self, name: &str) -> Vec<f32> {
         let (f_idx, data_base, meta) = &self.index[name];
         let [start, end] = meta.data_offsets;
@@ -105,7 +105,37 @@ impl SafetensorsLoader {
                 assert!(p.is_empty() && s.is_empty());
                 m.iter().map(|&b| f32::from_bits((b as u32) << 16)).collect()
             }
+            "F16" => {
+                let (p, m, s) = unsafe { bytes.align_to::<u16>() };
+                assert!(p.is_empty() && s.is_empty());
+                m.iter().map(|&h| f16_to_f32(h)).collect()
+            }
             other => panic!("Unsupported dtype {other} for tensor {name}"),
         }
     }
+}
+
+fn f16_to_f32(h: u16) -> f32 {
+    let sign = ((h & 0x8000) as u32) << 16;
+    let exp = ((h >> 10) & 0x1F) as u32;
+    let mant = (h & 0x03FF) as u32;
+    let bits = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            let mut m = mant;
+            let mut e = 127 - 14;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            m &= 0x03FF;
+            sign | (e << 23) | (m << 13)
+        }
+    } else if exp == 31 {
+        sign | 0x7F80_0000 | (mant << 13)
+    } else {
+        sign | ((exp + (127 - 15)) << 23) | (mant << 13)
+    };
+    f32::from_bits(bits)
 }
